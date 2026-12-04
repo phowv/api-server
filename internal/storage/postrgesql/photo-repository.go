@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type PhotoRepository struct {
@@ -132,6 +133,39 @@ func (s *PhotoRepository) UpdatePhoto(ctx context.Context, uuid uuid.UUID, owner
 	}
 
 	return nil
+}
+
+func (s *PhotoRepository) LikePhoto(
+    ctx context.Context,
+    uuid uuid.UUID,
+) (int64, error) {
+    var photo entity.Photo
+
+    res := s.getDB(ctx).
+        Model(&photo).
+        Clauses(clause.Returning{
+            Columns: []clause.Column{
+                {Name: "likes_count"},
+            },
+        }).
+        Where("photo_uuid = ?", uuid).
+        UpdateColumn(
+            "likes_count",
+            gorm.Expr("likes_count + ?", 1),
+        )
+
+    if res.Error != nil {
+        return 0, fmt.Errorf(
+            "error update photo: %w",
+            res.Error,
+        )
+    }
+
+    if res.RowsAffected == 0 {
+        return 0, storage.ErrPhotoNotFound
+    }
+
+    return int64(photo.LikesCount), nil
 }
 
 func (s *PhotoRepository) SaveTag(ctx context.Context, tag *entity.Tag) (uuid.UUID, error) {

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"photo-viewer-server/internal/lib/logger/sl"
+	"photo-viewer-server/internal/realtime"
 	"photo-viewer-server/internal/storage"
 	"photo-viewer-server/internal/storage/entity"
 	"time"
@@ -46,6 +47,7 @@ type PhotoInfo struct {
 	OwnerLogin string         `json:"owner_login"`
 	Tags       []TagSmallInfo `json:"tags"`
 	AccessKey  string         `json:"access_key"`
+	LikesCount int64          `json:"likes_count"`
 	PhotoMetadata
 }
 
@@ -87,6 +89,7 @@ type PhotoService struct {
 	txManager      storage.TxManager
 	accessRepo     AccessRepo
 	keySigner      PhotoFileAccessSigner
+	hub WSHub
 }
 
 func NewPhotoService(
@@ -98,6 +101,7 @@ func NewPhotoService(
 	imageProcessor ImageProcessor,
 	txManager storage.TxManager,
 	accessReoo AccessRepo,
+	wsHub WSHub,
 	keySigner PhotoFileAccessSigner,
 ) *PhotoService {
 	return &PhotoService{
@@ -109,6 +113,7 @@ func NewPhotoService(
 		imageProcessor: imageProcessor,
 		txManager:      txManager,
 		accessRepo:     accessReoo,
+		hub: wsHub,
 		keySigner:      keySigner,
 	}
 }
@@ -532,6 +537,44 @@ func (s *PhotoService) UpdatePhotoInfo(ctx context.Context, photoUuid uuid.UUID,
 	return nil
 }
 
+func (s *PhotoService) LikePhoto(ctx context.Context, photoUuid uuid.UUID) error {
+	log := s.log.With(
+		slog.String("op", "service.LikePhoto"),
+		slog.String("request_id", middleware.GetReqID(ctx)),
+	)
+
+	var likes_count int64
+	var err error
+	err = s.txManager.WithTransaction(ctx, func(txCtx context.Context) error {
+		likes_count, err = s.photoRepo.LikePhoto(txCtx, photoUuid)
+		return err
+	})
+
+	if err != nil {
+		if errors.Is(err, storage.ErrPhotoNotFound) {
+			log.Error("photo not found", slog.Any("photo_uuid", photoUuid))
+			return err
+		}
+
+		log.Error("failed to update photo", sl.Err(err))
+		return err
+	}
+
+	err = s.hub.Broadcast(&realtime.Event{
+		Type: realtime.EventPhotoLikesUpdated,
+		Payload: realtime.PhotoLikesPayload{
+			PhotoUUID: photoUuid.String(),
+			LikesCount: likes_count,
+		},
+	})
+
+	if err != nil {
+		log.Error("failed to broadcast likes count", sl.Err(err))
+	}
+
+	return nil
+}
+
 func (s *PhotoService) GeneratePhotoAccessSecret(ctx context.Context, request *AccessLinkRequest, photoUuid, userUuid uuid.UUID) (*PhotoAccessLinkSecret, error) {
 	log := s.log.With(
 		slog.String("op", "service.GeneratePhotoAccessSecret"),
@@ -781,6 +824,7 @@ func (s *PhotoService) photoEntityToPhotoInfo(userLogin string, photoEntity *ent
 		OwnerLogin: userLogin,
 		Tags:       photoTags,
 		AccessKey:  accessKey,
+		LikesCount: photoEntity.LikesCount,
 		PhotoMetadata: PhotoMetadata{
 			Title:       photoEntity.Title,
 			Description: photoEntity.Description,

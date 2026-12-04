@@ -12,41 +12,45 @@ const (
 	AppEnvProd = "prod"
 )
 
-type Config struct {
-	Host    string        `env:"SERVER_HOST" env-default:"0.0.0.0"`
-	Port    int           `env:"SERVER_PORT" env-default:"8080"`
-	AppEnv  string        `env:"APP_ENV" env-required:"true"`
-	Timeout time.Duration `env:"SERVER_TIMEOUT" env-required:"true"`
+type (
+	Config struct {
+		Host    string        `env:"SERVER_HOST" env-default:"0.0.0.0"`
+		Port    int           `env:"SERVER_PORT" env-default:"8080"`
+		AppEnv  string        `env:"APP_ENV" env-required:"true"`
+		Timeout time.Duration `env:"SERVER_TIMEOUT" env-required:"true"`
 
-	PhotosBucketName string `env:"PHOTOS_BUCKET_NAME" env-default:"photos"`
+		FrontendOrigin string `env:"FRONTEND_ORIGIN" env-required:"true"`
 
-	DatabaseHost     string `env:"POSTGRES_HOST" env-required:"true"`
-	DatabasePort     int    `env:"POSTGRES_PORT" env-required:"true"`
-	DatabaseUser     string `env:"POSTGRES_USER" env-required:"true"`
-	DatabasePassword string `env:"POSTGRES_PASSWORD" env-required:"true"`
-	DatabaseName     string `env:"POSTGRES_DB" env-required:"true"`
+		PhotosBucketName string `env:"PHOTOS_BUCKET_NAME" env-default:"photos"`
 
-	StorageHost     string `env:"MINIO_HOST" env-required:"true"`
-	StoragePort     int    `env:"MINIO_DATA_PORT" env-required:"true"`
-	StorageUser     string `env:"MINIO_USER" env-required:"true"`
-	StoragePassword string `env:"MINIO_PASSWORD" env-required:"true"`
+		DatabaseHost     string `env:"POSTGRES_HOST" env-required:"true"`
+		DatabasePort     int    `env:"POSTGRES_PORT" env-required:"true"`
+		DatabaseUser     string `env:"POSTGRES_USER" env-required:"true"`
+		DatabasePassword string `env:"POSTGRES_PASSWORD" env-required:"true"`
+		DatabaseName     string `env:"POSTGRES_DB" env-required:"true"`
 
-	JwtAccessSecret   string        `env:"JWT_ACCESS_SECRET" env-required:"true"`
-	JwtRefreshSecret  string        `env:"JWT_REFRESH_SECRET" env-required:"true"`
-	JwtAccessExpires  time.Duration `env:"JWT_ACCESS_EXPIRES" env-required:"true"`
-	JwtRefreshExpires time.Duration `env:"JWT_REFRESH_EXPIRES" env-required:"true"`
+		StorageHost     string `env:"MINIO_HOST" env-required:"true"`
+		StoragePort     int    `env:"MINIO_DATA_PORT" env-required:"true"`
+		StorageUser     string `env:"MINIO_USER" env-required:"true"`
+		StoragePassword string `env:"MINIO_PASSWORD" env-required:"true"`
 
-	SmtpHost        string `env:"SMTP_HOST" env-required:"false"`
-	SmtpUser        string `env:"SMTP_USER" env-required:"false"`
-	SmtpPassword    string `env:"SMTP_PASSWORD" env-required:"false"`
-	SmtpFromAddress string `env:"SMTP_FROM_ADDRESS" env-required:"false"`
+		JwtAccessSecret   string        `env:"JWT_ACCESS_SECRET" env-required:"true"`
+		JwtRefreshSecret  string        `env:"JWT_REFRESH_SECRET" env-required:"true"`
+		JwtAccessExpires  time.Duration `env:"JWT_ACCESS_EXPIRES" env-required:"true"`
+		JwtRefreshExpires time.Duration `env:"JWT_REFRESH_EXPIRES" env-required:"true"`
 
-	VerificationCode   string `env:"VERIFICATION_CODE" env-required:"true"`
-	InitialPhotosQuota int    `env:"INITIAL_PHOTOS_QUOTA" env-default:"0"`
+		SmtpHost        string `env:"SMTP_HOST" env-required:"false"`
+		SmtpUser        string `env:"SMTP_USER" env-required:"false"`
+		SmtpPassword    string `env:"SMTP_PASSWORD" env-required:"false"`
+		SmtpFromAddress string `env:"SMTP_FROM_ADDRESS" env-required:"false"`
 
-	KeySignerSecret   string        `env:"KEY_SIGNER_SECRET" env-required:"true"`
-	FileAccessExpires time.Duration `env:"FILE_ACCESS_EXPIRES" env-required:"true"`
-}
+		VerificationCode   string `env:"VERIFICATION_CODE" env-required:"true"`
+		InitialPhotosQuota int    `env:"INITIAL_PHOTOS_QUOTA" env-default:"0"`
+
+		KeySignerSecret   string        `env:"KEY_SIGNER_SECRET" env-required:"true"`
+		FileAccessExpires time.Duration `env:"FILE_ACCESS_EXPIRES" env-required:"true"`
+	}
+)
 
 func MustLoad() *Config {
 	var config Config

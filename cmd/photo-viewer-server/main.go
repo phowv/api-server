@@ -36,6 +36,7 @@ import (
 	ratelimiter "photo-viewer-server/internal/lib/rate-limiter"
 	"photo-viewer-server/internal/lib/signer"
 	"photo-viewer-server/internal/lib/validatorx"
+	"photo-viewer-server/internal/realtime"
 	"photo-viewer-server/internal/service"
 	"photo-viewer-server/internal/storage/minio"
 	"photo-viewer-server/internal/storage/postrgesql"
@@ -90,6 +91,10 @@ func main() {
 		os.Exit(1)
 	}
 
+	hostPort := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+
+	hub := realtime.NewHub(cfg.FrontendOrigin)
+
 	validator := validatorx.NewValidator()
 
 	keySigner := signer.NewKeySigner(cfg.KeySignerSecret, cfg.FileAccessExpires)
@@ -98,7 +103,7 @@ func main() {
 
 	imageProcessor := image.NewProcessor()
 
-	photoService := service.NewPhotoService(log, photoRepository, storage, cfg.PhotosBucketName, userRepository, &imageProcessor, txManager, accessRepo, keySigner)
+	photoService := service.NewPhotoService(log, photoRepository, storage, cfg.PhotosBucketName, userRepository, &imageProcessor, txManager, accessRepo, hub, keySigner)
 
 	tagService := service.NewTagService(log, photoRepository, txManager)
 
@@ -178,6 +183,8 @@ func main() {
 		))
 	}
 
+	router.Get("/ws", hub.ServeWS)
+
 	router.Route("/api/v1", func(apiv1Router chi.Router) {
 		apiv1Router.Group(func(r chi.Router) {
 			r.Get("/health", healthcheck.Healthcheck(log, healthcheckService))
@@ -215,6 +222,7 @@ func main() {
 			r.Get("/me/photos", view.ViewSelfPhotos(log, photoService))
 			r.Get("/me/collections", view.ViewSelfCollections(log, collectionService))
 
+			r.Post("/photo/{photo_uuid}/like", update.LikePhoto(log, photoService))
 			r.Post("/photos", upload.UploadPhoto(log, validator, photoService))
 			r.Delete("/photo/{photo_uuid}", remove.RemovePhoto(log, photoService))
 			r.Patch("/photo/{photo_uuid}", update.UpdatePhoto(log, photoService))
@@ -245,7 +253,7 @@ func main() {
 	log.Info("starting server", slog.String("host", cfg.Host), slog.Int("port", cfg.Port))
 
 	srv := &http.Server{
-		Addr:         net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)),
+		Addr:         hostPort,
 		Handler:      router,
 		ReadTimeout:  cfg.Timeout,
 		WriteTimeout: cfg.Timeout,
