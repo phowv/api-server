@@ -67,40 +67,29 @@ func (s *PhotoRepository) GetPhoto(ctx context.Context, uuid uuid.UUID) (*entity
 	return &photo, nil
 }
 
-func (s *PhotoRepository) GetAllPhotos(ctx context.Context) ([]entity.Photo, error) {
-	var photos []entity.Photo
+func (s *PhotoRepository) GetAllPhotos(ctx context.Context, limit, skip int) ([]entity.Photo, int, error) {
+	query := s.db.WithContext(ctx).
+		Model(&entity.Photo{}).
+		Where("access_level = ?", "public")
 
-	err := s.db.Preload("Tags").Where("access_level = ?", "public").Find(&photos).Error
-
-	if err != nil {
-		return nil, fmt.Errorf("error get photos: %w", err)
-	}
-
-	return photos, nil
+	return s.getPaginatedPhotos(query, limit, skip)
 }
 
-func (s *PhotoRepository) GetPhotosByOwner(ctx context.Context, ownerUuid uuid.UUID) ([]entity.Photo, error) {
-	var photos []entity.Photo
+func (s *PhotoRepository) GetPhotosByOwner(ctx context.Context, ownerUuid uuid.UUID, limit, skip int) ([]entity.Photo, int, error) {
+	query := s.db.WithContext(ctx).
+		Model(&entity.Photo{}).
+		Where("access_level = ?", "public").
+		Where("owner_uuid = ?", ownerUuid)
 
-	err := s.db.Preload("Tags").Where("access_level = ?", "public").Where("owner_uuid = ?", ownerUuid).Find(&photos).Error
-
-	if err != nil {
-		return nil, fmt.Errorf("error get photos by owner: %w", err)
-	}
-
-	return photos, nil
+	return s.getPaginatedPhotos(query, limit, skip)
 }
 
-func (s *PhotoRepository) GetAllPhotosByOwner(ctx context.Context, ownerUuid uuid.UUID) ([]entity.Photo, error) {
-	var photos []entity.Photo
+func (s *PhotoRepository) GetAllPhotosByOwner(ctx context.Context, ownerUuid uuid.UUID, limit, skip int) ([]entity.Photo, int, error) {
+	query := s.db.WithContext(ctx).
+		Model(&entity.Photo{}).
+		Where("owner_uuid = ?", ownerUuid)
 
-	err := s.db.Preload("Tags").Where("owner_uuid = ?", ownerUuid).Find(&photos).Error
-
-	if err != nil {
-		return nil, fmt.Errorf("error get photos by owner: %w", err)
-	}
-
-	return photos, nil
+	return s.getPaginatedPhotos(query, limit, skip)
 }
 
 func (s *PhotoRepository) DeletePhoto(ctx context.Context, uuid uuid.UUID, ownerUuid uuid.UUID) error {
@@ -135,37 +124,34 @@ func (s *PhotoRepository) UpdatePhoto(ctx context.Context, uuid uuid.UUID, owner
 	return nil
 }
 
-func (s *PhotoRepository) LikePhoto(
-    ctx context.Context,
-    uuid uuid.UUID,
-) (int64, error) {
-    var photo entity.Photo
+func (s *PhotoRepository) LikePhoto(ctx context.Context, uuid uuid.UUID) (int64, error) {
+	var photo entity.Photo
 
-    res := s.getDB(ctx).
-        Model(&photo).
-        Clauses(clause.Returning{
-            Columns: []clause.Column{
-                {Name: "likes_count"},
-            },
-        }).
-        Where("photo_uuid = ?", uuid).
-        UpdateColumn(
-            "likes_count",
-            gorm.Expr("likes_count + ?", 1),
-        )
+	res := s.getDB(ctx).
+		Model(&photo).
+		Clauses(clause.Returning{
+			Columns: []clause.Column{
+				{Name: "likes_count"},
+			},
+		}).
+		Where("photo_uuid = ?", uuid).
+		UpdateColumn(
+			"likes_count",
+			gorm.Expr("likes_count + ?", 1),
+		)
 
-    if res.Error != nil {
-        return 0, fmt.Errorf(
-            "error update photo: %w",
-            res.Error,
-        )
-    }
+	if res.Error != nil {
+		return 0, fmt.Errorf(
+			"error update photo: %w",
+			res.Error,
+		)
+	}
 
-    if res.RowsAffected == 0 {
-        return 0, storage.ErrPhotoNotFound
-    }
+	if res.RowsAffected == 0 {
+		return 0, storage.ErrPhotoNotFound
+	}
 
-    return int64(photo.LikesCount), nil
+	return int64(photo.LikesCount), nil
 }
 
 func (s *PhotoRepository) SaveTag(ctx context.Context, tag *entity.Tag) (uuid.UUID, error) {
@@ -254,4 +240,30 @@ func (s *PhotoRepository) GetTagByName(ctx context.Context, tagName string) (*en
 	}
 
 	return &tag, nil
+}
+
+func (s *PhotoRepository) getPaginatedPhotos(query *gorm.DB, limit, skip int) ([]entity.Photo, int, error) {
+	photos := make([]entity.Photo, 0)
+	var total int64
+
+	err := query.Session(&gorm.Session{}).
+		Count(&total).Error
+
+	if err != nil {
+		return nil, 0, fmt.Errorf("error count photos: %w", err)
+	}
+
+	err = query.Session(&gorm.Session{}).
+		Preload("Tags").
+		Order("created_at DESC").
+		Order("photo_uuid DESC").
+		Limit(limit).
+		Offset(skip).
+		Find(&photos).Error
+
+	if err != nil {
+		return nil, 0, fmt.Errorf("error get photos: %w", err)
+	}
+
+	return photos, int(total), nil
 }
