@@ -10,6 +10,7 @@
 package main
 
 import (
+	"context"
 	"log/slog"
 	"net"
 	"net/http"
@@ -36,6 +37,7 @@ import (
 	ratelimiter "photo-viewer-server/internal/lib/rate-limiter"
 	"photo-viewer-server/internal/lib/signer"
 	"photo-viewer-server/internal/lib/validatorx"
+	"photo-viewer-server/internal/realtime"
 	"photo-viewer-server/internal/service"
 	"photo-viewer-server/internal/storage/minio"
 	"photo-viewer-server/internal/storage/postrgesql"
@@ -77,6 +79,14 @@ func main() {
 		os.Exit(1)
 	}
 
+	analyticsDataStorage, err := postrgesql.New(
+		cfg.DatabaseHost, cfg.DatabasePort, cfg.AnalyticsDatabaseName, cfg.AnalyticsDatabaseUser, cfg.AnalyticsDatabasePassword,
+	)
+	if err != nil {
+		log.Error("failed init analytics connection postrgesql", sl.Err(err))
+		os.Exit(1)
+	}
+
 	photoRepository := postrgesql.NewPhotoRepository(metadataStorage)
 	userRepository := postrgesql.NewUserRepository(metadataStorage)
 	authRepository := postrgesql.NewAuthReposotory(metadataStorage)
@@ -84,11 +94,18 @@ func main() {
 	collectionRepo := postrgesql.NewCollectionRepository(metadataStorage)
 	txManager := postrgesql.NewTransactionManager(metadataStorage)
 
+	analyticsEventsRepo := postrgesql.NewEventRepository(analyticsDataStorage)
+	analyticsTxManager := postrgesql.NewTransactionManager(analyticsDataStorage)
+
 	storage, err := minio.New(cfg.StorageHost, cfg.StoragePort, cfg.StorageUser, cfg.StoragePassword, false)
 	if err != nil {
 		log.Error("failed init minio storage", sl.Err(err))
 		os.Exit(1)
 	}
+
+	hostPort := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+
+	hub := realtime.NewHub(cfg.FrontendOrigin)
 
 	validator := validatorx.NewValidator()
 
@@ -98,7 +115,9 @@ func main() {
 
 	imageProcessor := image.NewProcessor()
 
-	photoService := service.NewPhotoService(log, photoRepository, storage, cfg.PhotosBucketName, userRepository, &imageProcessor, txManager, accessRepo, keySigner)
+	analyticsService := service.NewAnalyticsService(log, analyticsTxManager, analyticsEventsRepo)
+
+	photoService := service.NewPhotoService(log, photoRepository, storage, cfg.PhotosBucketName, userRepository, &imageProcessor, txManager, accessRepo, hub, keySigner)
 
 	tagService := service.NewTagService(log, photoRepository, txManager)
 
@@ -178,6 +197,8 @@ func main() {
 		))
 	}
 
+	router.Get("/ws", hub.ServeWS)
+
 	router.Route("/api/v1", func(apiv1Router chi.Router) {
 		apiv1Router.Group(func(r chi.Router) {
 			r.Get("/health", healthcheck.Healthcheck(log, healthcheckService))
@@ -212,9 +233,12 @@ func main() {
 			r.Get("/auth/me", auth.GetMe(log, userService))
 			r.Post("/auth/logout", auth.LogoutUser(log, userService))
 
+			r.Post("/analytics/events", upload.UploadEvents(log, validator, analyticsService))
+
 			r.Get("/me/photos", view.ViewSelfPhotos(log, photoService))
 			r.Get("/me/collections", view.ViewSelfCollections(log, collectionService))
 
+			r.Post("/photo/{photo_uuid}/like", update.LikePhoto(log, photoService))
 			r.Post("/photos", upload.UploadPhoto(log, validator, photoService))
 			r.Delete("/photo/{photo_uuid}", remove.RemovePhoto(log, photoService))
 			r.Patch("/photo/{photo_uuid}", update.UpdatePhoto(log, photoService))
@@ -245,7 +269,7 @@ func main() {
 	log.Info("starting server", slog.String("host", cfg.Host), slog.Int("port", cfg.Port))
 
 	srv := &http.Server{
-		Addr:         net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)),
+		Addr:         hostPort,
 		Handler:      router,
 		ReadTimeout:  cfg.Timeout,
 		WriteTimeout: cfg.Timeout,
@@ -253,7 +277,11 @@ func main() {
 	}
 
 	if err := srv.ListenAndServe(); err != nil {
-		log.Error("failed to start server")
+		log.Error("failed to start server", sl.Err(err))
+	}
+
+	if err := srv.Shutdown(context.Background()); err != nil {
+		log.Error("failed to stop server", sl.Err(err))
 	}
 
 	log.Info("server stopped")

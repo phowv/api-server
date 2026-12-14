@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"photo-viewer-server/internal/lib/signer"
+	"photo-viewer-server/internal/realtime"
 	"photo-viewer-server/internal/storage/entity"
 	"time"
 
@@ -57,12 +58,13 @@ type Healthchecker interface {
 
 type PhotoRepo interface {
 	SavePhoto(ctx context.Context, photo *entity.Photo) (uuid.UUID, error)
-	GetAllPhotos(ctx context.Context) ([]entity.Photo, error)
-	GetPhotosByOwner(ctx context.Context, ownerUuid uuid.UUID) ([]entity.Photo, error)
-	GetAllPhotosByOwner(ctx context.Context, ownerUuid uuid.UUID) ([]entity.Photo, error)
+	GetAllPhotos(ctx context.Context, limit, skip int) ([]entity.Photo, int, error)
+	GetPhotosByOwner(ctx context.Context, ownerUuid uuid.UUID, limit, skip int) ([]entity.Photo, int, error)
+	GetAllPhotosByOwner(ctx context.Context, ownerUuid uuid.UUID, limit, skip int) ([]entity.Photo, int, error)
 	GetPhoto(ctx context.Context, uuid uuid.UUID) (*entity.Photo, error)
 	DeletePhoto(ctx context.Context, uuid uuid.UUID, ownerUuid uuid.UUID) error
 	UpdatePhoto(ctx context.Context, uuid uuid.UUID, ownerUuid uuid.UUID, fields map[string]any) error
+	LikePhoto(ctx context.Context, uuid uuid.UUID) (int64, error)
 }
 
 type TagRepo interface {
@@ -143,6 +145,14 @@ type VerificationCodeRepo interface {
 	SaveVerificationCode(ctx context.Context, verificationCode *entity.VerificationCode) error
 	DeleteAllVerificationCodesByUserUuid(ctx context.Context, userUuid uuid.UUID) error
 	GetValidVerificationCodeByUserUuid(ctx context.Context, userUuid uuid.UUID) (*entity.VerificationCode, error)
+}
+
+type WSHub interface {
+	Broadcast(event *realtime.Event) error
+}
+
+type EventRepository interface {
+	CreateEvents(ctx context.Context, events []entity.Event) error
 }
 
 type AccessLinkRequest struct {

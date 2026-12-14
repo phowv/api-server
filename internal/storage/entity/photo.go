@@ -27,6 +27,7 @@ type Photo struct {
 	TookAt         time.Time      `gorm:"column:took_at"`
 	Tags           []Tag          `gorm:"many2many:photo.photo_tags;joinForeignKey:PhotoUuid;joinReferences:TagUuid;foreignKey:PhotoUuid;references:TagUuid"`
 	AccessLevel    AccessModifier `gorm:"column:access_level;type:access_modifier;not null"`
+	LikesCount     int64          `gorm:"column:likes_count;not null"`
 }
 
 func (Photo) TableName() string {

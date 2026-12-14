@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"photo-viewer-server/internal/lib/logger/sl"
+	"photo-viewer-server/internal/realtime"
 	"photo-viewer-server/internal/storage"
 	"photo-viewer-server/internal/storage/entity"
 	"time"
@@ -46,6 +47,7 @@ type PhotoInfo struct {
 	OwnerLogin string         `json:"owner_login"`
 	Tags       []TagSmallInfo `json:"tags"`
 	AccessKey  string         `json:"access_key"`
+	LikesCount int64          `json:"likes_count"`
 	PhotoMetadata
 }
 
@@ -87,6 +89,7 @@ type PhotoService struct {
 	txManager      storage.TxManager
 	accessRepo     AccessRepo
 	keySigner      PhotoFileAccessSigner
+	hub            WSHub
 }
 
 func NewPhotoService(
@@ -98,6 +101,7 @@ func NewPhotoService(
 	imageProcessor ImageProcessor,
 	txManager storage.TxManager,
 	accessReoo AccessRepo,
+	wsHub WSHub,
 	keySigner PhotoFileAccessSigner,
 ) *PhotoService {
 	return &PhotoService{
@@ -109,6 +113,7 @@ func NewPhotoService(
 		imageProcessor: imageProcessor,
 		txManager:      txManager,
 		accessRepo:     accessReoo,
+		hub:            wsHub,
 		keySigner:      keySigner,
 	}
 }
@@ -279,7 +284,7 @@ func (s *PhotoService) SavePhoto(ctx context.Context, input SavePhotoInput, owne
 	return photoUuid, nil
 }
 
-func (s *PhotoService) GetPhotos(ctx context.Context, ownerLogin string) ([]PhotoInfo, error) {
+func (s *PhotoService) GetPhotos(ctx context.Context, ownerLogin string, limit, skip int) ([]PhotoInfo, int, error) {
 	log := s.log.With(
 		slog.String("op", "service.GetPhotos"),
 		slog.String("request_id", middleware.GetReqID(ctx)),
@@ -287,9 +292,10 @@ func (s *PhotoService) GetPhotos(ctx context.Context, ownerLogin string) ([]Phot
 
 	var photoEnities []entity.Photo
 	var err error
+	var total int
 
 	if ownerLogin == "" {
-		photoEnities, err = s.photoRepo.GetAllPhotos(ctx)
+		photoEnities, total, err = s.photoRepo.GetAllPhotos(ctx, limit, skip)
 
 	} else {
 		user, err := s.userRepo.GetUserByLogin(ctx, ownerLogin)
@@ -297,11 +303,11 @@ func (s *PhotoService) GetPhotos(ctx context.Context, ownerLogin string) ([]Phot
 			if errors.Is(err, storage.ErrUserNotFound) {
 				log.Error("owner not found", sl.Err(err))
 
-				return nil, err
+				return nil, 0, err
 			}
 			log.Error("failed to get owner for photos", sl.Err(err))
 
-			return nil, fmt.Errorf("failed to get all photos: %w", err)
+			return nil, 0, fmt.Errorf("failed to get all photos: %w", err)
 		}
 
 		requestUserUuid := ctx.Value("user_uuid")
@@ -310,20 +316,20 @@ func (s *PhotoService) GetPhotos(ctx context.Context, ownerLogin string) ([]Phot
 		log.Debug("getting photos list", slog.Any("request_user_uuid", userUuid), slog.Any("user_uuid", user.UserUuid))
 
 		if ok {
-			photoEnities, err = s.photoRepo.GetPhotosByOwner(ctx, user.UserUuid)
+			photoEnities, total, err = s.photoRepo.GetPhotosByOwner(ctx, user.UserUuid, limit, skip)
 		}
 	}
 
 	if err != nil {
 		log.Error("failed to get all photos", sl.Err(err))
 
-		return nil, fmt.Errorf("failed to get all photos: %w", err)
+		return nil, 0, fmt.Errorf("failed to get all photos: %w", err)
 	}
 
-	return s.photoEntitiesToPhotoInfo(ctx, log, photoEnities), nil
+	return s.photoEntitiesToPhotoInfo(ctx, log, photoEnities), total, nil
 }
 
-func (s *PhotoService) GetSelfPhotos(ctx context.Context) ([]PhotoInfo, error) {
+func (s *PhotoService) GetSelfPhotos(ctx context.Context, limit, skip int) ([]PhotoInfo, int, error) {
 	log := s.log.With(
 		slog.String("op", "service.GetSelfPhotos"),
 		slog.String("request_id", middleware.GetReqID(ctx)),
@@ -331,6 +337,7 @@ func (s *PhotoService) GetSelfPhotos(ctx context.Context) ([]PhotoInfo, error) {
 
 	var photoEnities []entity.Photo
 	var err error
+	var total int
 
 	requestUserUuid := ctx.Value("user_uuid")
 	userUuid, ok := requestUserUuid.(uuid.UUID)
@@ -339,16 +346,16 @@ func (s *PhotoService) GetSelfPhotos(ctx context.Context) ([]PhotoInfo, error) {
 
 	if ok {
 		log.Debug("get all photos for user", slog.Any("user_uuid", userUuid))
-		photoEnities, err = s.photoRepo.GetAllPhotosByOwner(ctx, userUuid)
+		photoEnities, total, err = s.photoRepo.GetAllPhotosByOwner(ctx, userUuid, limit, skip)
 	}
 
 	if err != nil {
 		log.Error("failed to get all photos", sl.Err(err))
 
-		return nil, fmt.Errorf("failed to get all photos: %w", err)
+		return nil, 0, fmt.Errorf("failed to get all photos: %w", err)
 	}
 
-	return s.photoEntitiesToPhotoInfo(ctx, log, photoEnities), nil
+	return s.photoEntitiesToPhotoInfo(ctx, log, photoEnities), total, nil
 }
 
 func (s *PhotoService) GetPhotoFile(ctx context.Context, photoUuid uuid.UUID, accessKey string, photoSize StoredPhotoType) ([]byte, error) {
@@ -527,6 +534,44 @@ func (s *PhotoService) UpdatePhotoInfo(ctx context.Context, photoUuid uuid.UUID,
 
 		log.Error("failed to update photo", sl.Err(err))
 		return err
+	}
+
+	return nil
+}
+
+func (s *PhotoService) LikePhoto(ctx context.Context, photoUuid uuid.UUID) error {
+	log := s.log.With(
+		slog.String("op", "service.LikePhoto"),
+		slog.String("request_id", middleware.GetReqID(ctx)),
+	)
+
+	var likes_count int64
+	var err error
+	err = s.txManager.WithTransaction(ctx, func(txCtx context.Context) error {
+		likes_count, err = s.photoRepo.LikePhoto(txCtx, photoUuid)
+		return err
+	})
+
+	if err != nil {
+		if errors.Is(err, storage.ErrPhotoNotFound) {
+			log.Error("photo not found", slog.Any("photo_uuid", photoUuid))
+			return err
+		}
+
+		log.Error("failed to update photo", sl.Err(err))
+		return err
+	}
+
+	err = s.hub.Broadcast(&realtime.Event{
+		Type: realtime.EventPhotoLikesUpdated,
+		Payload: realtime.PhotoLikesPayload{
+			PhotoUUID:  photoUuid.String(),
+			LikesCount: likes_count,
+		},
+	})
+
+	if err != nil {
+		log.Error("failed to broadcast likes count", sl.Err(err))
 	}
 
 	return nil
@@ -781,6 +826,7 @@ func (s *PhotoService) photoEntityToPhotoInfo(userLogin string, photoEntity *ent
 		OwnerLogin: userLogin,
 		Tags:       photoTags,
 		AccessKey:  accessKey,
+		LikesCount: photoEntity.LikesCount,
 		PhotoMetadata: PhotoMetadata{
 			Title:       photoEntity.Title,
 			Description: photoEntity.Description,

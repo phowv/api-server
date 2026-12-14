@@ -28,7 +28,14 @@ func ViewSelfPhotos(lg *slog.Logger, photoService *service.PhotoService) http.Ha
 			slog.String("request_id", middleware.GetReqID(r.Context())),
 		)
 
-		photos, err := photoService.GetSelfPhotos(r.Context())
+		limit, skip, err := parsePagination(r)
+		if err != nil {
+			render.Status(r, http.StatusBadRequest)
+			render.JSON(w, r, response.Error(err.Error()))
+			return
+		}
+
+		photos, total, err := photoService.GetSelfPhotos(r.Context(), limit, skip)
 		if err != nil {
 			if errors.Is(err, storage.ErrUserNotFound) {
 				render.Status(r, http.StatusNotFound)
@@ -45,6 +52,11 @@ func ViewSelfPhotos(lg *slog.Logger, photoService *service.PhotoService) http.Ha
 
 		log.Info("success get photos", slog.Int("length", len(photos)))
 
-		render.JSON(w, r, photos)
+		render.JSON(w, r, PhotosResponse{
+			Photos: photos,
+			Total:  total,
+			Skip:   skip,
+			Limit:  limit,
+		})
 	}
 }
