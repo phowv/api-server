@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"photo-viewer-server/internal/lib/api/response"
 	"photo-viewer-server/internal/lib/logger/sl"
-	"photo-viewer-server/internal/lib/validatorx"
 	"photo-viewer-server/internal/service"
 
 	"github.com/go-chi/chi/v5/middleware"
@@ -50,7 +49,7 @@ func UploadTag(lg *slog.Logger, validator *vlpkg.Validate, tagService *service.T
 			return
 		}
 
-		if err := validatorx.NewValidator().Struct(tagInfo); err != nil {
+		if err := validator.Struct(tagInfo); err != nil {
 			validateErr, ok := err.(vlpkg.ValidationErrors)
 			if !ok {
 				log.Error("unknown validation error", sl.Err(err))

@@ -10,6 +10,7 @@
 package main
 
 import (
+	"context"
 	"log/slog"
 	"net"
 	"net/http"
@@ -78,12 +79,23 @@ func main() {
 		os.Exit(1)
 	}
 
+	analyticsDataStorage, err := postrgesql.New(
+		cfg.DatabaseHost, cfg.DatabasePort, cfg.AnalyticsDatabaseName, cfg.AnalyticsDatabaseUser, cfg.AnalyticsDatabasePassword,
+	)
+	if err != nil {
+		log.Error("failed init analytics connection postrgesql", sl.Err(err))
+		os.Exit(1)
+	}
+
 	photoRepository := postrgesql.NewPhotoRepository(metadataStorage)
 	userRepository := postrgesql.NewUserRepository(metadataStorage)
 	authRepository := postrgesql.NewAuthReposotory(metadataStorage)
 	accessRepo := postrgesql.NewAccessReposotory(metadataStorage)
 	collectionRepo := postrgesql.NewCollectionRepository(metadataStorage)
 	txManager := postrgesql.NewTransactionManager(metadataStorage)
+
+	analyticsEventsRepo := postrgesql.NewEventRepository(analyticsDataStorage)
+	analyticsTxManager := postrgesql.NewTransactionManager(analyticsDataStorage)
 
 	storage, err := minio.New(cfg.StorageHost, cfg.StoragePort, cfg.StorageUser, cfg.StoragePassword, false)
 	if err != nil {
@@ -102,6 +114,8 @@ func main() {
 	image.Initialize()
 
 	imageProcessor := image.NewProcessor()
+
+	analyticsService := service.NewAnalyticsService(log, analyticsTxManager, analyticsEventsRepo)
 
 	photoService := service.NewPhotoService(log, photoRepository, storage, cfg.PhotosBucketName, userRepository, &imageProcessor, txManager, accessRepo, hub, keySigner)
 
@@ -219,6 +233,8 @@ func main() {
 			r.Get("/auth/me", auth.GetMe(log, userService))
 			r.Post("/auth/logout", auth.LogoutUser(log, userService))
 
+			r.Post("/analytics/events", upload.UploadEvents(log, validator, analyticsService))
+
 			r.Get("/me/photos", view.ViewSelfPhotos(log, photoService))
 			r.Get("/me/collections", view.ViewSelfCollections(log, collectionService))
 
@@ -261,7 +277,11 @@ func main() {
 	}
 
 	if err := srv.ListenAndServe(); err != nil {
-		log.Error("failed to start server")
+		log.Error("failed to start server", sl.Err(err))
+	}
+
+	if err := srv.Shutdown(context.Background()); err != nil {
+		log.Error("failed to stop server", sl.Err(err))
 	}
 
 	log.Info("server stopped")

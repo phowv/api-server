@@ -151,6 +151,10 @@ type WSHub interface {
 	Broadcast(event *realtime.Event) error
 }
 
+type EventRepository interface {
+	CreateEvents(ctx context.Context, events []entity.Event) error
+}
+
 type AccessLinkRequest struct {
 	ExpiresDuration time.Duration `json:"expires_duration" swaggertype:"integer" validate:"required"`
 }

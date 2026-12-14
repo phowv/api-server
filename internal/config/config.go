@@ -29,6 +29,10 @@ type (
 		DatabasePassword string `env:"POSTGRES_PASSWORD" env-required:"true"`
 		DatabaseName     string `env:"POSTGRES_DB" env-required:"true"`
 
+		AnalyticsDatabaseUser     string `env:"POSTGRES_ANALYTICS_USER" env-required:"true"`
+		AnalyticsDatabasePassword string `env:"POSTGRES_ANALYTICS_PASSWORD" env-required:"true"`
+		AnalyticsDatabaseName     string `env:"POSTGRES_ANALYTICS_DB" env-required:"true"`
+
 		StorageHost     string `env:"MINIO_HOST" env-required:"true"`
 		StoragePort     int    `env:"MINIO_DATA_PORT" env-required:"true"`
 		StorageUser     string `env:"MINIO_USER" env-required:"true"`
