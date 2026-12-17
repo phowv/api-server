@@ -90,6 +90,7 @@ type PhotoService struct {
 	accessRepo     AccessRepo
 	keySigner      PhotoFileAccessSigner
 	hub            WSHub
+	recommendationClient RecommendationClient
 }
 
 func NewPhotoService(
@@ -103,6 +104,7 @@ func NewPhotoService(
 	accessReoo AccessRepo,
 	wsHub WSHub,
 	keySigner PhotoFileAccessSigner,
+	recommendationClient RecommendationClient,
 ) *PhotoService {
 	return &PhotoService{
 		log:            log,
@@ -115,6 +117,7 @@ func NewPhotoService(
 		accessRepo:     accessReoo,
 		hub:            wsHub,
 		keySigner:      keySigner,
+		recommendationClient: recommendationClient,
 	}
 }
 
@@ -295,7 +298,25 @@ func (s *PhotoService) GetPhotos(ctx context.Context, ownerLogin string, limit, 
 	var total int
 
 	if ownerLogin == "" {
-		photoEnities, total, err = s.photoRepo.GetAllPhotos(ctx, limit, skip)
+		var mlUserId *uuid.UUID
+		if userUuid, ok := ctx.Value("user_uuid").(uuid.UUID); ok {
+			user, err := s.userRepo.GetUserByUuid(ctx, userUuid)
+			if err != nil {
+				log.Error("failed to get user by uuid", sl.Err(err))
+			} else {
+				mlUserId = &user.MlUserID
+			}
+		}
+		var photosIds []uuid.UUID
+		photosIds, total, err = s.recommendationClient.GetRecommendations(ctx, mlUserId, uint64(skip), uint32(limit))
+
+		if err != nil {
+			log.Error("get recommendations", sl.Err(err))
+		  photoEnities, total, err = s.photoRepo.GetAllPhotos(ctx, limit, skip)
+		} else {
+			log.Debug("got photos ids from recommendation client", slog.Int("count", len(photosIds)))
+			photoEnities, err = s.photoRepo.GetPhotosByIDs(ctx, photosIds)
+		}
 
 	} else {
 		user, err := s.userRepo.GetUserByLogin(ctx, ownerLogin)

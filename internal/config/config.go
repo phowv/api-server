@@ -20,6 +20,8 @@ type (
 		Timeout time.Duration `env:"SERVER_TIMEOUT" env-required:"true"`
 
 		FrontendOrigin string `env:"FRONTEND_ORIGIN" env-required:"true"`
+		RecommendationsAddr string `env:"RECOMMENDATIONS_ADDR"`
+		RecommendationsTimeout time.Duration `env:"RECOMMENDATIONS_TIMEOUT"`
 
 		PhotosBucketName string `env:"PHOTOS_BUCKET_NAME" env-default:"photos"`
 

@@ -65,6 +65,7 @@ type PhotoRepo interface {
 	DeletePhoto(ctx context.Context, uuid uuid.UUID, ownerUuid uuid.UUID) error
 	UpdatePhoto(ctx context.Context, uuid uuid.UUID, ownerUuid uuid.UUID, fields map[string]any) error
 	LikePhoto(ctx context.Context, uuid uuid.UUID) (int64, error)
+	GetPhotosByIDs(ctx context.Context, ids []uuid.UUID) ([]entity.Photo, error)
 }
 
 type TagRepo interface {
@@ -149,6 +150,10 @@ type VerificationCodeRepo interface {
 
 type WSHub interface {
 	Broadcast(event *realtime.Event) error
+}
+
+type RecommendationClient interface {
+	GetRecommendations(ctx context.Context, mlUserId *uuid.UUID, offset uint64, limit uint32) ([]uuid.UUID, int, error)
 }
 
 type EventRepository interface {

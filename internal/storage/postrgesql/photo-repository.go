@@ -9,7 +9,8 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
+	"gorm.io/gorm/clause"	
+	"github.com/lib/pq"
 )
 
 type PhotoRepository struct {
@@ -75,6 +76,31 @@ func (s *PhotoRepository) GetAllPhotos(ctx context.Context, limit, skip int) ([]
 	return s.getPaginatedPhotos(query, limit, skip)
 }
 
+func (s *PhotoRepository) GetPhotosByIDs(ctx context.Context, ids []uuid.UUID) ([]entity.Photo, error) {
+	photos := make([]entity.Photo, 0, len(ids))
+
+	if len(ids) == 0 {
+		return photos, nil
+	}
+
+	err := s.db.WithContext(ctx).
+		Model(&entity.Photo{}).
+		Where("access_level = ?", "public").
+		Where("photo_uuid IN ?", ids).
+		Clauses(clause.OrderBy{
+			Expression: clause.Expr{
+				SQL:  "array_position(?::uuid[], photo_uuid)",
+				Vars: []any{pq.Array(ids)},
+			},
+		}).
+		Find(&photos).Error
+
+	if err != nil {
+		return nil, fmt.Errorf("error get photos by ids: %w", err)
+	}
+
+	return photos, nil
+}
 func (s *PhotoRepository) GetPhotosByOwner(ctx context.Context, ownerUuid uuid.UUID, limit, skip int) ([]entity.Photo, int, error) {
 	query := s.db.WithContext(ctx).
 		Model(&entity.Photo{}).

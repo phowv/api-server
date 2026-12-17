@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	_ "photo-viewer-server/docs"
+	"photo-viewer-server/internal/client/recommendations"
 	"photo-viewer-server/internal/config"
 	"photo-viewer-server/internal/http-server/handlers/auth"
 	"photo-viewer-server/internal/http-server/handlers/url/create"
@@ -103,6 +104,17 @@ func main() {
 		os.Exit(1)
 	}
 
+	recommendationClient, err := recommendations.NewClient(
+		cfg.RecommendationsAddr,
+		cfg.RecommendationsTimeout,
+	)
+	if err != nil {
+		log.Error("failed to connect to recommendations service", sl.Err(err))
+		os.Exit(1)
+	}
+
+	defer recommendationClient.Close()
+
 	hostPort := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 
 	hub := realtime.NewHub(cfg.FrontendOrigin)
@@ -117,7 +129,7 @@ func main() {
 
 	analyticsService := service.NewAnalyticsService(log, analyticsTxManager, analyticsEventsRepo)
 
-	photoService := service.NewPhotoService(log, photoRepository, storage, cfg.PhotosBucketName, userRepository, &imageProcessor, txManager, accessRepo, hub, keySigner)
+	photoService := service.NewPhotoService(log, photoRepository, storage, cfg.PhotosBucketName, userRepository, &imageProcessor, txManager, accessRepo, hub, keySigner, recommendationClient)
 
 	tagService := service.NewTagService(log, photoRepository, txManager)
 
