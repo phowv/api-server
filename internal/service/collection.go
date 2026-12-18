@@ -291,7 +291,7 @@ func (s *CollectionService) AddPhotoToCollection(ctx context.Context, collection
 			return fmt.Errorf("failed get collection: %w", err)
 		}
 
-		photoEntity, err := s.photoRepo.GetPhoto(txCtx, photoUuid)
+		photoEntity, err := s.photoRepo.GetPhoto(txCtx, photoUuid, nil)
 		if err != nil {
 			log.Error("failed get photo for add to collection", sl.Err(err))
 

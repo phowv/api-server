@@ -251,6 +251,8 @@ func main() {
 			r.Get("/me/collections", view.ViewSelfCollections(log, collectionService))
 
 			r.Post("/photo/{photo_uuid}/like", update.LikePhoto(log, photoService))
+			r.Delete("/photo/{photo_uuid}/like", update.UnlikePhoto(log, photoService))
+
 			r.Post("/photos", upload.UploadPhoto(log, validator, photoService))
 			r.Delete("/photo/{photo_uuid}", remove.RemovePhoto(log, photoService))
 			r.Patch("/photo/{photo_uuid}", update.UpdatePhoto(log, photoService))

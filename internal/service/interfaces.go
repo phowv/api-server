@@ -58,14 +58,15 @@ type Healthchecker interface {
 
 type PhotoRepo interface {
 	SavePhoto(ctx context.Context, photo *entity.Photo) (uuid.UUID, error)
-	GetAllPhotos(ctx context.Context, limit, skip int) ([]entity.Photo, int, error)
-	GetPhotosByOwner(ctx context.Context, ownerUuid uuid.UUID, limit, skip int) ([]entity.Photo, int, error)
-	GetAllPhotosByOwner(ctx context.Context, ownerUuid uuid.UUID, limit, skip int) ([]entity.Photo, int, error)
-	GetPhoto(ctx context.Context, uuid uuid.UUID) (*entity.Photo, error)
+	GetAllPhotos(ctx context.Context, userUuid *uuid.UUID, limit, skip int) ([]entity.Photo, int, error)
+	GetPhotosByOwner(ctx context.Context, ownerUuid uuid.UUID, userUuid *uuid.UUID, limit, skip int) ([]entity.Photo, int, error)
+	GetAllPhotosByOwner(ctx context.Context, ownerUuid uuid.UUID, userUuid *uuid.UUID, limit, skip int) ([]entity.Photo, int, error)
+	GetPhoto(ctx context.Context, photoUuid uuid.UUID, userUuid *uuid.UUID) (*entity.Photo, error)
 	DeletePhoto(ctx context.Context, uuid uuid.UUID, ownerUuid uuid.UUID) error
 	UpdatePhoto(ctx context.Context, uuid uuid.UUID, ownerUuid uuid.UUID, fields map[string]any) error
-	LikePhoto(ctx context.Context, uuid uuid.UUID) (int64, error)
-	GetPhotosByIDs(ctx context.Context, ids []uuid.UUID) ([]entity.Photo, error)
+	LikePhoto(ctx context.Context, userUuid, photoUuid uuid.UUID) error
+	UnlikePhoto(ctx context.Context, userUuid, photoUuid uuid.UUID) error
+	GetPhotosByIDs(ctx context.Context, ids []uuid.UUID, userUuid *uuid.UUID) ([]entity.Photo, error)
 }
 
 type TagRepo interface {

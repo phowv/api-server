@@ -48,6 +48,7 @@ type PhotoInfo struct {
 	Tags       []TagSmallInfo `json:"tags"`
 	AccessKey  string         `json:"access_key"`
 	LikesCount int64          `json:"likes_count"`
+	IsLiked    bool           `json:"is_liked"`
 	PhotoMetadata
 }
 
@@ -80,16 +81,16 @@ type PhotoAccessLinkSecret struct {
 }
 
 type PhotoService struct {
-	log            *slog.Logger
-	photoRepo      PhotoRepo
-	fileRepo       FileRepo
-	bucketName     string
-	userRepo       UserRepo
-	imageProcessor ImageProcessor
-	txManager      storage.TxManager
-	accessRepo     AccessRepo
-	keySigner      PhotoFileAccessSigner
-	hub            WSHub
+	log                  *slog.Logger
+	photoRepo            PhotoRepo
+	fileRepo             FileRepo
+	bucketName           string
+	userRepo             UserRepo
+	imageProcessor       ImageProcessor
+	txManager            storage.TxManager
+	accessRepo           AccessRepo
+	keySigner            PhotoFileAccessSigner
+	hub                  WSHub
 	recommendationClient RecommendationClient
 }
 
@@ -107,16 +108,16 @@ func NewPhotoService(
 	recommendationClient RecommendationClient,
 ) *PhotoService {
 	return &PhotoService{
-		log:            log,
-		photoRepo:      photoRepo,
-		fileRepo:       fileRepo,
-		bucketName:     bucketName,
-		userRepo:       userRepo,
-		imageProcessor: imageProcessor,
-		txManager:      txManager,
-		accessRepo:     accessReoo,
-		hub:            wsHub,
-		keySigner:      keySigner,
+		log:                  log,
+		photoRepo:            photoRepo,
+		fileRepo:             fileRepo,
+		bucketName:           bucketName,
+		userRepo:             userRepo,
+		imageProcessor:       imageProcessor,
+		txManager:            txManager,
+		accessRepo:           accessReoo,
+		hub:                  wsHub,
+		keySigner:            keySigner,
 		recommendationClient: recommendationClient,
 	}
 }
@@ -296,11 +297,12 @@ func (s *PhotoService) GetPhotos(ctx context.Context, ownerLogin string, limit, 
 	var photoEnities []entity.Photo
 	var err error
 	var total int
+	userUuid := requestPhotoUserUuid(ctx)
 
 	if ownerLogin == "" {
 		var mlUserId *uuid.UUID
-		if userUuid, ok := ctx.Value("user_uuid").(uuid.UUID); ok {
-			user, err := s.userRepo.GetUserByUuid(ctx, userUuid)
+		if userUuid != nil {
+			user, err := s.userRepo.GetUserByUuid(ctx, *userUuid)
 			if err != nil {
 				log.Error("failed to get user by uuid", sl.Err(err))
 			} else {
@@ -312,33 +314,28 @@ func (s *PhotoService) GetPhotos(ctx context.Context, ownerLogin string, limit, 
 
 		if err != nil {
 			log.Error("get recommendations", sl.Err(err))
-		  photoEnities, total, err = s.photoRepo.GetAllPhotos(ctx, limit, skip)
+			photoEnities, total, err = s.photoRepo.GetAllPhotos(ctx, userUuid, limit, skip)
 		} else {
 			log.Debug("got photos ids from recommendation client", slog.Int("count", len(photosIds)))
-			photoEnities, err = s.photoRepo.GetPhotosByIDs(ctx, photosIds)
+			photoEnities, err = s.photoRepo.GetPhotosByIDs(ctx, photosIds, userUuid)
 		}
 
 	} else {
-		user, err := s.userRepo.GetUserByLogin(ctx, ownerLogin)
-		if err != nil {
-			if errors.Is(err, storage.ErrUserNotFound) {
-				log.Error("owner not found", sl.Err(err))
+		user, userErr := s.userRepo.GetUserByLogin(ctx, ownerLogin)
+		if userErr != nil {
+			if errors.Is(userErr, storage.ErrUserNotFound) {
+				log.Error("owner not found", sl.Err(userErr))
 
-				return nil, 0, err
+				return nil, 0, userErr
 			}
-			log.Error("failed to get owner for photos", sl.Err(err))
+			log.Error("failed to get owner for photos", sl.Err(userErr))
 
-			return nil, 0, fmt.Errorf("failed to get all photos: %w", err)
+			return nil, 0, fmt.Errorf("failed to get all photos: %w", userErr)
 		}
-
-		requestUserUuid := ctx.Value("user_uuid")
-		userUuid, ok := requestUserUuid.(uuid.UUID)
 
 		log.Debug("getting photos list", slog.Any("request_user_uuid", userUuid), slog.Any("user_uuid", user.UserUuid))
 
-		if ok {
-			photoEnities, total, err = s.photoRepo.GetPhotosByOwner(ctx, user.UserUuid, limit, skip)
-		}
+		photoEnities, total, err = s.photoRepo.GetPhotosByOwner(ctx, user.UserUuid, userUuid, limit, skip)
 	}
 
 	if err != nil {
@@ -367,7 +364,7 @@ func (s *PhotoService) GetSelfPhotos(ctx context.Context, limit, skip int) ([]Ph
 
 	if ok {
 		log.Debug("get all photos for user", slog.Any("user_uuid", userUuid))
-		photoEnities, total, err = s.photoRepo.GetAllPhotosByOwner(ctx, userUuid, limit, skip)
+		photoEnities, total, err = s.photoRepo.GetAllPhotosByOwner(ctx, userUuid, &userUuid, limit, skip)
 	}
 
 	if err != nil {
@@ -416,7 +413,7 @@ func (s *PhotoService) GetPhotoInfo(ctx context.Context, photoUuid uuid.UUID) (*
 		slog.String("request_id", middleware.GetReqID(ctx)),
 	)
 
-	photoEntity, err := s.photoRepo.GetPhoto(ctx, photoUuid)
+	photoEntity, err := s.photoRepo.GetPhoto(ctx, photoUuid, requestPhotoUserUuid(ctx))
 	if err != nil {
 		if errors.Is(err, storage.ErrPhotoNotFound) {
 			log.Error("photo not found", slog.Any("photo_uuid", photoUuid))
@@ -455,7 +452,7 @@ func (s *PhotoService) DeletePhoto(ctx context.Context, photoUuid uuid.UUID, own
 	)
 
 	return s.txManager.WithTransaction(ctx, func(txCtx context.Context) error {
-		photoEntity, err := s.photoRepo.GetPhoto(txCtx, photoUuid)
+		photoEntity, err := s.photoRepo.GetPhoto(txCtx, photoUuid, nil)
 		if err != nil {
 			if errors.Is(err, storage.ErrPhotoNotFound) {
 				log.Error("photo not found", slog.Any("photo_uuid", photoUuid))
@@ -560,17 +557,67 @@ func (s *PhotoService) UpdatePhotoInfo(ctx context.Context, photoUuid uuid.UUID,
 	return nil
 }
 
+func requestPhotoUserUuid(ctx context.Context) *uuid.UUID {
+	userUuid, ok := ctx.Value("user_uuid").(uuid.UUID)
+	if !ok || userUuid == uuid.Nil {
+		return nil
+	}
+
+	return &userUuid
+}
+
 func (s *PhotoService) LikePhoto(ctx context.Context, photoUuid uuid.UUID) error {
+	return s.updatePhotoLike(ctx, photoUuid, true)
+}
+
+func (s *PhotoService) UnlikePhoto(ctx context.Context, photoUuid uuid.UUID) error {
+	return s.updatePhotoLike(ctx, photoUuid, false)
+}
+
+func (s *PhotoService) updatePhotoLike(ctx context.Context, photoUuid uuid.UUID, liked bool) error {
 	log := s.log.With(
-		slog.String("op", "service.LikePhoto"),
+		slog.String("op", "service.updatePhotoLike"),
 		slog.String("request_id", middleware.GetReqID(ctx)),
 	)
 
-	var likes_count int64
-	var err error
-	err = s.txManager.WithTransaction(ctx, func(txCtx context.Context) error {
-		likes_count, err = s.photoRepo.LikePhoto(txCtx, photoUuid)
-		return err
+	userUuid := requestPhotoUserUuid(ctx)
+	if userUuid == nil {
+		return ErrUserInvalidAuthorization
+	}
+
+	var likesCount int64
+	err := s.txManager.WithTransaction(ctx, func(txCtx context.Context) error {
+		photoEntity, err := s.photoRepo.GetPhoto(txCtx, photoUuid, userUuid)
+		if err != nil {
+			return err
+		}
+
+		isPermit, err := s.isPhotoPermit(txCtx, photoEntity)
+		if err != nil {
+			return err
+		}
+
+		if !isPermit {
+			return ErrPhotoIsNotPermitted
+		}
+
+		if liked {
+			err = s.photoRepo.LikePhoto(txCtx, *userUuid, photoUuid)
+		} else {
+			err = s.photoRepo.UnlikePhoto(txCtx, *userUuid, photoUuid)
+		}
+
+		if err != nil {
+			return err
+		}
+
+		photoEntity, err = s.photoRepo.GetPhoto(txCtx, photoUuid, userUuid)
+		if err != nil {
+			return err
+		}
+
+		likesCount = photoEntity.LikesCount
+		return nil
 	})
 
 	if err != nil {
@@ -587,7 +634,7 @@ func (s *PhotoService) LikePhoto(ctx context.Context, photoUuid uuid.UUID) error
 		Type: realtime.EventPhotoLikesUpdated,
 		Payload: realtime.PhotoLikesPayload{
 			PhotoUUID:  photoUuid.String(),
-			LikesCount: likes_count,
+			LikesCount: likesCount,
 		},
 	})
 
@@ -606,7 +653,7 @@ func (s *PhotoService) GeneratePhotoAccessSecret(ctx context.Context, request *A
 
 	var res PhotoAccessLinkSecret
 	err := s.txManager.WithTransaction(ctx, func(txCtx context.Context) error {
-		photoEntity, err := s.photoRepo.GetPhoto(txCtx, photoUuid)
+		photoEntity, err := s.photoRepo.GetPhoto(txCtx, photoUuid, nil)
 		if err != nil {
 			if errors.Is(err, storage.ErrPhotoNotFound) {
 				log.Error("photo not found", slog.Any("photo_uuid", photoUuid))
@@ -671,7 +718,7 @@ func (s *PhotoService) DeletePhotoAccessSecret(ctx context.Context, photoUuid, u
 		slog.String("request_id", middleware.GetReqID(ctx)),
 	)
 	err := s.txManager.WithTransaction(ctx, func(txCtx context.Context) error {
-		photoEntity, err := s.photoRepo.GetPhoto(txCtx, photoUuid)
+		photoEntity, err := s.photoRepo.GetPhoto(txCtx, photoUuid, nil)
 		if err != nil {
 			if errors.Is(err, storage.ErrPhotoNotFound) {
 				log.Error("photo not found", slog.Any("photo_uuid", photoUuid))
@@ -848,6 +895,7 @@ func (s *PhotoService) photoEntityToPhotoInfo(userLogin string, photoEntity *ent
 		Tags:       photoTags,
 		AccessKey:  accessKey,
 		LikesCount: photoEntity.LikesCount,
+		IsLiked:    photoEntity.IsLiked,
 		PhotoMetadata: PhotoMetadata{
 			Title:       photoEntity.Title,
 			Description: photoEntity.Description,
