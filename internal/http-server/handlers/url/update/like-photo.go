@@ -27,7 +27,7 @@ import (
 //	@Failure		401			{object}	response.Response	"token is empty / invalid token"
 //	@Failure		404			{object}	response.Response	"photo not found"
 //	@Failure		500			{object}	response.Response	"internal error"
-//	@Router			/photo/{photo_uuid}/like [patch]
+//	@Router			/photo/{photo_uuid}/like [post]
 func LikePhoto(lg *slog.Logger, photoService *service.PhotoService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		log := lg.With(
