@@ -25,7 +25,7 @@ type User struct {
 	IsActive         bool      `gorm:"column:is_active"`
 	PhotosQuota      int       `gorm:"column:photos_quota"`
 	CollectionsQuota int       `gorm:"column:collections_quota"`
-	MlUserID uuid.UUID `gorm:"column:ml_user_id;uuid"`
+	MlUserID uuid.UUID `gorm:"column:ml_user_id;uuid;default:uuid_generate_v4()"`
 }
 
 func (User) TableName() string {
