@@ -117,6 +117,7 @@ func (s *UserService) CreateUser(ctx context.Context, data UserData) (uuid.UUID,
 
 	err = s.txManager.WithTransaction(ctx, func(txCtx context.Context) error {
 		user := entity.User{
+			MlUserID:     uuid.New(),
 			Login:        data.Login,
 			Email:        data.Email,
 			Role:         entity.UserDefaultRole,
